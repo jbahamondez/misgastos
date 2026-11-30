@@ -1592,7 +1592,7 @@ function renderAjustes(){
       <div style="font-size:11px;color:var(--text2);margin-top:6px;line-height:1.5">Trae las compras que el banco ya envió por correo y aún no aparecen. Si falla, te avisará el motivo.</div>`;
   }
   const ver=document.getElementById('app-version');
-  if(ver) ver.textContent='MisGastos · v53';
+  if(ver) ver.textContent='MisGastos · v54';
 }
 function updateValorDolar(v){
   const n=Math.max(0,parseFloat(v)||0);
@@ -3481,16 +3481,20 @@ async function syncFromSheets(opts){
       imported++;
       toasts.push({msg:desc+' — '+(cur==='USD'?fmtUSD(amt):fmtCLP(amt)),type});
     }
+    // Confirmar al Apps Script lo recibido (ack). Va SIEMPRE que hubo filas (aunque
+    // todas fueran duplicadas) y como text/plain: con application/json el navegador
+    // hace un preflight CORS que Apps Script no responde y el aviso nunca llegaba.
+    // Con el script v2, getPending ya no borra al leer: una fila solo pasa a DONE
+    // cuando llega este ack, así no se pierde si iOS corta la app a mitad de camino.
+    fetch(APPS_SCRIPT_URL+'?action=markDone',{method:'POST',
+      headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body:JSON.stringify({ids:data.rows.map(r=>r[0])})
+    }).catch(()=>{});
     if(imported>0){
       renderDashboard(); renderDebito();
       toasts.forEach((t,i)=>{
         setTimeout(()=>showToast('📩 '+t.msg),i*1200);
       });
-      // Marcar como procesados
-      await fetch(APPS_SCRIPT_URL+'?action=markDone',{method:'POST',
-        headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({ids:data.rows.map(r=>r[0])})
-      }).catch(()=>{});
       // Abrir split modals después de todos los toasts
       if(pendingSplits.length>0){
         const delay=toasts.length*1200+600;
