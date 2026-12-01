@@ -1592,7 +1592,7 @@ function renderAjustes(){
       <div style="font-size:11px;color:var(--text2);margin-top:6px;line-height:1.5">Trae las compras que el banco ya envió por correo y aún no aparecen. Si falla, te avisará el motivo.</div>`;
   }
   const ver=document.getElementById('app-version');
-  if(ver) ver.textContent='MisGastos · v54';
+  if(ver) ver.textContent='MisGastos · v55';
 }
 function updateValorDolar(v){
   const n=Math.max(0,parseFloat(v)||0);
@@ -4550,7 +4550,15 @@ function maybeRunReminders(){
   checkSinClasificarReminder();
 }
 // Lo dispara firebase.js al terminar la PRIMERA descarga de la nube.
-window.onFirstSyncComplete=function(){ runSplitAskMigration(); maybeRunReminders(); maybeStartTour(); };
+// Aquí también va la sincronización de correo: la llamada de DOMContentLoaded corre
+// antes de que Firebase resuelva la sesión (window._fb.user aún null), así que el
+// candado de cuenta principal la descartaba y había que apretar el botón a mano.
+// En este punto la sesión está lista y los datos locales ya reflejan la nube (el
+// dedup compara contra todo).
+window.onFirstSyncComplete=function(){ runSplitAskMigration(); syncFromSheets(); maybeRunReminders(); maybeStartTour(); };
+// Mientras la app está abierta y visible, revisa la cola de correo cada 2 minutos
+// (syncFromSheets ya filtra cuenta principal y tiene anti-rebote).
+setInterval(function(){ if(document.visibilityState==='visible') syncFromSheets(); },120000);
 
 /* ===== Tour / paseo guiado para usuarios nuevos ===== */
 const TOUR_STEPS=[

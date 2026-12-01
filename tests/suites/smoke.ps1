@@ -335,6 +335,21 @@ Check 'SPLIT-NOTIF-OFRECE-DIVIDIR' @'
 })()
 '@
 
+Check 'SYNC-CORREO-AL-CARGAR-SESION' @'
+(function(){
+  // Al terminar la primera carga de la nube (sesión lista) debe sincronizar el
+  // correo solo, sin apretar el botón.
+  var real=window.syncFromSheets, llamado=false;
+  window.syncFromSheets=function(){ llamado=true; return Promise.resolve({skipped:true}); };
+  var rr=window.maybeRunReminders, rt=window.maybeStartTour;
+  window.maybeRunReminders=function(){}; window.maybeStartTour=function(){};
+  try{ window.onFirstSyncComplete(); } finally {
+    window.syncFromSheets=real; window.maybeRunReminders=rr; window.maybeStartTour=rt;
+  }
+  return JSON.stringify({pass:llamado, llamado:llamado});
+})()
+'@
+
 Check 'CERO-ERRORES-JS' 'JSON.stringify({pass:(window.__errs||[]).length===0, errs:window.__errs})'
 Close-CDP
 exit $global:CDP_FAILS

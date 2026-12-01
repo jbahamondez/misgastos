@@ -1,5 +1,5 @@
-const CACHE_NAME = 'misgastos-cache-v54';
-const ASSETS = ['./', './index.html', './styles.css?v=54', './app.js?v=54', './firebase.js', './manifest.json', './icon-180-v3.png', './icon-192-v3.png', './icon-512-v3.png'];
+const CACHE_NAME = 'misgastos-cache-v55';
+const ASSETS = ['./', './index.html', './styles.css?v=55', './app.js?v=55', './firebase.js', './manifest.json', './icon-180-v3.png', './icon-192-v3.png', './icon-512-v3.png'];
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
