@@ -31,21 +31,51 @@ function getDb() {
 //   Santander (detallada): "...en COMERCIO, el DD-MM-AAAA..."
 //   Falabella: "Compraste $MONTO en COMERCIO Con tu CMR Mastercard ... en 3420"
 //     (ojo: el texto NO dice "Falabella", se detecta por "CMR").
+//   Cencosud Scotiabank: "Aprobamos tu compra / Realizaste una compra por CLP 6,511
+//     en JUMBO NUNOA el 30/11/26 con tu tarjeta terminada en 1214"
+//     (el texto NO dice "Cencosud"; monto con coma de miles estilo EE.UU.).
+
+// Monto + moneda. "$12.345" (Santander/Falabella), "CLP 6,511" (Cencosud), "USD 12.50".
+// Regla: si el último separador va seguido de 1–2 dígitos es decimal; si va seguido
+// de 3 es separador de miles (da igual si es punto o coma). CLP se redondea a entero.
+function parseMonto(texto) {
+  const m = texto.match(/\b(CLP|USD|US\$)\s*([\d][\d.,]*)/i) || texto.match(/(\$)\s?([\d][\d.,]*)/);
+  if (!m) return null;
+  const currency = /usd|us\$/i.test(m[1]) ? 'USD' : 'CLP';
+  const s = m[2].replace(/[.,]+$/, '');
+  const dec = s.match(/[.,](\d{1,2})$/);
+  const entero = (dec ? s.slice(0, -dec[0].length) : s).replace(/[.,]/g, '');
+  let amount = parseFloat(entero + (dec ? '.' + dec[1] : '')) || 0;
+  if (currency === 'CLP') amount = Math.round(amount);
+  return { amount, currency };
+}
+
 function parseNotif(texto) {
   texto = String(texto || '');
-  const mm = texto.match(/\$\s?([\d][\d.]*)/);
-  if (!mm) return { error: 'sin monto' };
-  const amount = parseInt(mm[1].replace(/\./g, ''), 10) || 0;
+  const pm = parseMonto(texto);
+  if (!pm) return { error: 'sin monto' };
+  const { amount, currency } = pm;
   if (amount <= 0) return { error: 'monto 0' };
+
+  // Últimos 4 dígitos de la tarjeta ("terminada en 1214"): permiten elegir la
+  // tarjeta exacta si el usuario los anotó en el número de la tarjeta.
+  const l4 = texto.match(/terminada\s+en\s*(\d{4})/i);
+  const last4 = l4 ? l4[1] : '';
 
   // Banco + alias para calzar la tarjeta/cuenta del usuario.
   // "Compraste $X en ..." es el fraseo propio de Falabella (Santander usa "Compra
   // por", BCI "Realizaste una compra"), así que sirve de respaldo cuando el atajo
   // manda solo el título truncado, sin el "CMR" del cuerpo.
-  const esFalabella = /\bcmr\b|falabella|\bcompraste\b/i.test(texto);
+  // Cencosud se reconoce por "Aprobamos tu compra" / "compra por CLP|USD".
+  const esCencosud = /cencosud/i.test(texto)
+    || (!/santander/i.test(texto) && /aprobamos tu compra|compra por\s+(?:clp|usd)/i.test(texto));
+  const esFalabella = !esCencosud && /\bcmr\b|falabella|\bcompraste\b/i.test(texto);
   let banco = 'Santander';
   let aliases = ['santander'];
-  if (esFalabella) {
+  if (esCencosud) {
+    banco = 'Cencosud';
+    aliases = ['cencosud', 'scotia'];
+  } else if (esFalabella) {
     banco = 'Falabella';
     aliases = ['falabella', 'cmr'];
   } else {
@@ -54,7 +84,12 @@ function parseNotif(texto) {
   }
 
   let desc = '';
-  if (esFalabella) {
+  if (esCencosud) {
+    // "...compra por CLP 6,511 en COMERCIO el 30/11/26 con tu tarjeta..."
+    const c = texto.match(/compra\s+por\s+(?:CLP|USD|US\$|\$)\s*[\d.,]+\s+en\s+(.+?)(?:\s+el\s+\d|\s+con\s+tu\b|[.\n]|$)/i);
+    if (c && c[1]) desc = c[1];
+  }
+  if (!desc && esFalabella) {
     // "Compraste $MONTO en COMERCIO Con tu CMR..." — el comercio va tras el 1er "en"
     // y termina en "Con tu" / "Si no" / punto / fin de línea.
     const f = texto.match(/\ben\s+(.+?)(?:\s+con\s+tu\b|\s+si\s+no\b|[.\n]|$)/i);
@@ -82,7 +117,7 @@ function parseNotif(texto) {
   // Tipo: CMR Mastercard = crédito; débito solo si el texto lo dice explícito.
   const tipo = /d[eé]bito|cuenta\s*corriente|cuentafalabella/i.test(texto) ? 'debito' : 'credito';
 
-  return { amount, desc, banco, aliases, tipo };
+  return { amount, currency, desc, banco, aliases, tipo, last4 };
 }
 
 export default async function handler(req, res) {
@@ -117,7 +152,11 @@ export default async function handler(req, res) {
       const list = esDebito
         ? (Array.isArray(data.debits) ? data.debits : [])
         : (Array.isArray(data.cards) ? data.cards.filter(c => (c.tipo || 'credito') === 'credito') : []);
-      const match = list.find(c => {
+      // 1º la tarjeta cuyo número contenga los últimos 4 dígitos; 2º por banco/alias.
+      const porDigitos = parsed.last4
+        ? list.find(c => String(c.num || '').replace(/\D/g, '').endsWith(parsed.last4))
+        : null;
+      const match = porDigitos || list.find(c => {
         const b = (c.bank || '').toLowerCase();
         if (!b) return false;
         return aliases.some(a => b.includes(a) || a.includes(b));
@@ -144,7 +183,7 @@ export default async function handler(req, res) {
     const id = 'push_' + ahora + '_' + Math.floor(Math.random() * 1000);
     const doc = {
       id, amount: parsed.amount, desc: parsed.desc,
-      currency: 'CLP', date: new Date().toISOString(), source: 'push', catId: '',
+      currency: parsed.currency || 'CLP', date: new Date().toISOString(), source: 'push', catId: '',
     };
     doc[idField] = accountId;
     if (!esDebito) doc.cuotas = 1; // crédito guarda cuotas (débito no)
